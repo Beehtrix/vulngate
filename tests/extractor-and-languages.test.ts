@@ -32,6 +32,14 @@ Compare with https://github.com/example/repo/blob/main/README.md (should not be 
     expect(claims.cveIds).toEqual(["CVE-2026-12345"]);
     expect(claims.cweIds).toEqual(["CWE-22"]);
   });
+
+  it("ignores language builtins like eval() and execSync() so valid reports do not false-contradict", () => {
+    const md = "In `src/app.py`, user input reaches `eval()` and `execSync()` via `handleUserUpload()`.";
+    const claims = extractClaimsFromMarkdown(md);
+    expect(claims.symbols).toContain("handleUserUpload");
+    expect(claims.symbols).not.toContain("eval");
+    expect(claims.symbols).not.toContain("execSync");
+  });
 });
 
 describe("Language AST adapters", () => {
