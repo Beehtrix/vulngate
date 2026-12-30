@@ -1,0 +1,51 @@
+{
+  "name": "vulngate",
+  "version": "0.1.0",
+  "description": "Deterministic fact-checking gate for incoming vulnerability reports and security advisories — stop AI slop before it wastes maintainer time, zero LLM required.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "vulngate": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "action.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "tsx src/cli.ts"
+  },
+  "keywords": [
+    "security",
+    "vulnerability-triage",
+    "ai-slop",
+    "github-action",
+    "security-advisory",
+    "open-source-security",
+    "static-analysis",
+    "ast"
+  ],
+  "author": "liuhaolin07 <liuhaolin07@users.noreply.github.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/liuhaolin07/vulngate.git"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "commander": "^13.1.0",
+    "typescript": "^5.8.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.3",
+    "vitest": "^3.1.2"
+  }
+}

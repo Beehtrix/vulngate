@@ -1,0 +1,45 @@
+name: "VulnGate — Vulnerability Report Fact-Check Gate"
+description: "Deterministically verify factual claims (paths, AST symbols, code snippets, lockfile versions, SECURITY.md scope) in incoming vulnerability reports."
+author: "liuhaolin07"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  report-path:
+    description: "Path to a Markdown vulnerability report file (defaults to triggering issue body in GitHub Actions)."
+    required: false
+  repo-path:
+    description: "Path to the checked-out repository."
+    required: false
+    default: "."
+  security-md:
+    description: "Optional path to SECURITY.md for out-of-scope checks."
+    required: false
+    default: "SECURITY.md"
+  comment-on-issue:
+    description: "Post the objective factual verification checklist as a comment on the triggering issue."
+    required: false
+    default: "false"
+  fail-on-contradictions:
+    description: "Fail the workflow if factual contradictions are found."
+    required: false
+    default: "false"
+  github-token:
+    description: "GitHub token used when comment-on-issue is true."
+    required: false
+    default: "${{ github.token }}"
+
+outputs:
+  verified-count:
+    description: "Number of verified factual claims."
+  contradicted-count:
+    description: "Number of contradicted factual claims."
+  warning-count:
+    description: "Number of scope or reachability warnings."
+  summary:
+    description: "One-line objective factual summary."
+
+runs:
+  using: "node20"
+  main: "dist/action.js"

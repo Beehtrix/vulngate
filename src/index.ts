@@ -1,0 +1,13 @@
+export { verifyReport, buildRepoIndex, TOOL_VERSION } from "./engine.js";
+export { extractClaimsFromMarkdown } from "./extractor/markdown-extractor.js";
+export { createDefaultLanguageRegistry, LanguageRegistry } from "./languages/registry.js";
+export { TypeScriptJavaScriptAdapter } from "./languages/ts-js.js";
+export { PythonAdapter } from "./languages/python.js";
+export { GoAdapter } from "./languages/go.js";
+export { createDefaultLockfileRegistry, LockfileRegistry } from "./lockfiles/registry.js";
+export { NpmLockfileAdapter } from "./lockfiles/npm.js";
+export { PythonLockfileAdapter } from "./lockfiles/python.js";
+export { renderMarkdownCard } from "./reporters/markdown.js";
+export { renderTerminalReport } from "./reporters/terminal.js";
+export { renderSarifReport } from "./reporters/sarif.js";
+export type * from "./types.js";

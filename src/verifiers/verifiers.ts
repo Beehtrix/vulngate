@@ -1,0 +1,399 @@
+import fs from "node:fs";
+import path from "node:path";
+import type {
+  ClaimResult,
+  ExtractedClaims,
+  LockfileDependency,
+  SymbolInfo,
+} from "../types.js";
+import {
+  checkGitHistoricalPath,
+  closestMatches,
+  isLikelyTestOrFixturePath,
+  tokenContainmentSimilarity,
+  tokenizeCode,
+} from "./utils.js";
+
+export interface RepoIndex {
+  repoPath: string;
+  files: Set<string>;
+  fileContents: Map<string, string>;
+  symbols: SymbolInfo[];
+  symbolsByName: Map<string, SymbolInfo[]>;
+  dependencies: Map<string, LockfileDependency[]>;
+  outOfScopePatterns: string[];
+}
+
+export function parseSecurityMdOutOfScope(securityMdContent: string): string[] {
+  const patterns: string[] = [];
+  let inOutOfScope = false;
+
+  for (const line of securityMdContent.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (/^#{1,4}\s+/.test(trimmed)) {
+      inOutOfScope = /out[\s-]*of[\s-]*scope|excluded|non-qualifying|ignored/i.test(trimmed);
+      continue;
+    }
+    if (inOutOfScope || /out[\s-]*of[\s-]*scope/i.test(trimmed)) {
+      for (const m of trimmed.matchAll(/`([^`]+)`/g)) {
+        const token = m[1]!.trim().replace(/^\.\//, "");
+        if (token.length >= 2 && token.length <= 80 && !/\s/.test(token)) {
+          patterns.push(token.toLowerCase());
+        }
+      }
+    }
+  }
+  return [...new Set(patterns)];
+}
+
+function matchesScopePattern(relPath: string, pattern: string): boolean {
+  const p = relPath.toLowerCase();
+  const clean = pattern.replace(/\*+$/g, "").replace(/\/+$/g, "");
+  if (!clean) return false;
+  return p === clean || p.startsWith(`${clean}/`) || p.includes(`/${clean}/`) || p.endsWith(clean);
+}
+
+/**
+ * Dimension 1: Verify every claimed file path (and line bounds) against HEAD & git history.
+ */
+export function verifyPaths(claims: ExtractedClaims, index: RepoIndex): ClaimResult[] {
+  const results: ClaimResult[] = [];
+  const allFiles = [...index.files];
+
+  for (const claimedPath of claims.filePaths) {
+    if (index.files.has(claimedPath)) {
+      results.push({
+        dimension: "file_path",
+        status: "verified",
+        claim: claimedPath,
+        message: `File exists at HEAD: \`${claimedPath}\`.`,
+      });
+    } else {
+      // Check suffix match (e.g., report omitted leading `packages/core/` or `src/`).
+      const suffixHits = allFiles.filter((f) => f.endsWith(`/${claimedPath}`) || f === claimedPath);
+      if (suffixHits.length > 0) {
+        results.push({
+          dimension: "file_path",
+          status: "verified",
+          claim: claimedPath,
+          message: `Path matched via repository suffix: \`${suffixHits[0]}\`.`,
+          evidence: { matchedPaths: suffixHits.slice(0, 3) },
+        });
+        continue;
+      }
+
+      const historical = checkGitHistoricalPath(index.repoPath, claimedPath);
+      const nearest = closestMatches(claimedPath, allFiles, 3);
+      results.push({
+        dimension: "file_path",
+        status: "contradicted",
+        claim: claimedPath,
+        message: historical
+          ? `File \`${claimedPath}\` does not exist at HEAD (last seen in git history: ${historical}).`
+          : `File \`${claimedPath}\` does not exist in the repository.${
+              nearest.length ? ` Closest files: ${nearest.map((n) => `\`${n}\``).join(", ")}.` : ""
+            }`,
+        evidence: { historicalCommit: historical, closestFiles: nearest },
+      });
+    }
+  }
+
+  // Verify explicit line references are within actual file line count.
+  for (const ref of claims.lineRefs) {
+    const resolved = resolvePathInIndex(ref.path, index);
+    if (!resolved) continue;
+    const content = index.fileContents.get(resolved);
+    if (content === undefined) continue;
+    const lineCount = content.split(/\r?\n/).length;
+    const maxLine = ref.endLine ?? ref.startLine;
+    if (ref.startLine < 1 || maxLine > lineCount) {
+      results.push({
+        dimension: "file_path",
+        status: "contradicted",
+        claim: `${ref.path}:${ref.startLine}${ref.endLine ? `-${ref.endLine}` : ""}`,
+        message: `Claimed line ${maxLine} exceeds actual line count (${lineCount}) of \`${resolved}\`.`,
+        evidence: { claimedLine: maxLine, actualLineCount: lineCount },
+      });
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Dimension 2: Verify every claimed AST symbol against multi-language index.
+ */
+export function verifySymbols(claims: ExtractedClaims, index: RepoIndex): ClaimResult[] {
+  const results: ClaimResult[] = [];
+  const allSymbolNames = [...index.symbolsByName.keys()];
+
+  for (const sym of claims.symbols) {
+    const directHits = index.symbolsByName.get(sym) ?? [];
+    const bareName = sym.includes(".") ? sym.split(".").pop()! : sym;
+    const bareHits = bareName !== sym ? (index.symbolsByName.get(bareName) ?? []) : [];
+    const hits = directHits.length > 0 ? directHits : bareHits;
+
+    if (hits.length > 0) {
+      const first = hits[0]!;
+      results.push({
+        dimension: "ast_symbol",
+        status: "verified",
+        claim: sym,
+        message: `Symbol \`${sym}\` exists (${first.kind} at \`${first.filePath}:${first.startLine}\`${
+          hits.length > 1 ? ` + ${hits.length - 1} more` : ""
+        }).`,
+        evidence: {
+          locations: hits.slice(0, 5).map((h) => `${h.filePath}:${h.startLine}`),
+        },
+      });
+    } else {
+      const nearest = closestMatches(sym, allSymbolNames, 3);
+      results.push({
+        dimension: "ast_symbol",
+        status: "contradicted",
+        claim: sym,
+        message: `Symbol \`${sym}\` was not found in the repository AST index.${
+          nearest.length ? ` Closest symbols: ${nearest.map((n) => `\`${n}\``).join(", ")}.` : ""
+        }`,
+        evidence: { closestSymbols: nearest },
+      });
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Dimension 3: Verify quoted code snippets against claimed target files via sliding-window token similarity.
+ */
+export function verifySnippets(claims: ExtractedClaims, index: RepoIndex): ClaimResult[] {
+  const results: ClaimResult[] = [];
+
+  for (let i = 0; i < claims.snippets.length; i++) {
+    const snip = claims.snippets[i]!;
+    const snippetTokens = tokenizeCode(snip.code);
+    if (snippetTokens.length < 6) continue;
+
+    const label = snip.associatedPath
+      ? `snippet#${i + 1} (${snip.associatedPath}${snip.associatedStartLine ? `:${snip.associatedStartLine}` : ""})`
+      : `snippet#${i + 1}`;
+
+    const candidateFiles: string[] = [];
+    if (snip.associatedPath) {
+      const resolved = resolvePathInIndex(snip.associatedPath, index);
+      if (resolved) candidateFiles.push(resolved);
+    }
+    if (candidateFiles.length === 0) {
+      // Search claimed files that exist first; avoid scanning 10,000 unrelated files unnecessarily.
+      for (const p of claims.filePaths) {
+        const r = resolvePathInIndex(p, index);
+        if (r && !candidateFiles.includes(r)) candidateFiles.push(r);
+      }
+    }
+    if (candidateFiles.length === 0) {
+      results.push({
+        dimension: "code_snippet",
+        status: "unverified",
+        claim: label,
+        message: "Quoted code snippet has no associated existing file path to verify against.",
+      });
+      continue;
+    }
+
+    let bestScore = 0;
+    let bestFile = candidateFiles[0]!;
+    let bestWindowStart = 1;
+    const snippetLineCount = Math.max(1, snip.code.split(/\r?\n/).length);
+
+    for (const file of candidateFiles) {
+      const content = index.fileContents.get(file);
+      if (!content) continue;
+      const lines = content.split(/\r?\n/);
+
+      // Fast check around associatedStartLine first, then sliding window over file.
+      const windowSize = Math.min(lines.length, Math.max(snippetLineCount + 6, 12));
+      const step = Math.max(1, Math.floor(windowSize / 3));
+      for (let start = 0; start < lines.length; start += step) {
+        const chunk = lines.slice(start, start + windowSize).join("\n");
+        const score = tokenContainmentSimilarity(snippetTokens, tokenizeCode(chunk));
+        if (score > bestScore) {
+          bestScore = score;
+          bestFile = file;
+          bestWindowStart = start + 1;
+        }
+        if (bestScore >= 0.95) break;
+      }
+    }
+
+    if (bestScore >= 0.65) {
+      results.push({
+        dimension: "code_snippet",
+        status: "verified",
+        claim: label,
+        message: `Quoted code matches \`${bestFile}\` near line ${bestWindowStart} (${Math.round(bestScore * 100)}% token overlap).`,
+        evidence: { matchedFile: bestFile, nearLine: bestWindowStart, similarity: bestScore },
+      });
+    } else if (bestScore >= 0.40) {
+      results.push({
+        dimension: "code_snippet",
+        status: "warning",
+        claim: label,
+        message: `Quoted code only partially matches \`${bestFile}\` (${Math.round(bestScore * 100)}% token overlap — may be abridged or from an older commit).`,
+        evidence: { bestFile, nearLine: bestWindowStart, similarity: bestScore },
+      });
+    } else {
+      results.push({
+        dimension: "code_snippet",
+        status: "contradicted",
+        claim: label,
+        message: `Quoted code does not match \`${bestFile}\` at HEAD (max token overlap: ${Math.round(bestScore * 100)}%).`,
+        evidence: { bestFile, similarity: bestScore },
+      });
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Dimension 4: Verify claimed package@version against parsed repository lockfiles & manifests.
+ */
+export function verifyDependencies(claims: ExtractedClaims, index: RepoIndex): ClaimResult[] {
+  const results: ClaimResult[] = [];
+
+  for (const dep of claims.dependencies) {
+    const actualList = index.dependencies.get(dep.name.toLowerCase()) ?? [];
+    if (actualList.length === 0) {
+      results.push({
+        dimension: "dependency_version",
+        status: "contradicted",
+        claim: dep.raw,
+        message: `Dependency \`${dep.name}\` (claimed ${dep.claimedVersion}) was not found in any parsed manifest or lockfile.`,
+      });
+      continue;
+    }
+
+    const exact = actualList.find(
+      (a) => a.version === dep.claimedVersion || a.version.startsWith(`${dep.claimedVersion}.`),
+    );
+    if (exact) {
+      results.push({
+        dimension: "dependency_version",
+        status: "verified",
+        claim: dep.raw,
+        message: `Dependency \`${dep.name}@${dep.claimedVersion}\` matches \`${exact.sourceFile}\` (${exact.version}).`,
+        evidence: { sourceFile: exact.sourceFile, actualVersion: exact.version },
+      });
+    } else {
+      const actualSummary = [...new Set(actualList.map((a) => `${a.version} (${a.sourceFile})`))].join(", ");
+      results.push({
+        dimension: "dependency_version",
+        status: "contradicted",
+        claim: dep.raw,
+        message: `Version mismatch for \`${dep.name}\`: report claims \`${dep.claimedVersion}\`, repository has ${actualSummary}.`,
+        evidence: { claimedVersion: dep.claimedVersion, actual: actualList.slice(0, 5) },
+      });
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Dimension 5: Flag claims targeting test/fixture/example directories or SECURITY.md out-of-scope paths.
+ */
+export function verifySecurityScope(claims: ExtractedClaims, index: RepoIndex): ClaimResult[] {
+  const results: ClaimResult[] = [];
+
+  for (const p of claims.filePaths) {
+    const resolved = resolvePathInIndex(p, index) ?? p;
+    const hitPattern = index.outOfScopePatterns.find((pat) => matchesScopePattern(resolved, pat));
+    if (hitPattern) {
+      results.push({
+        dimension: "security_scope",
+        status: "warning",
+        claim: resolved,
+        message: `Path \`${resolved}\` matches an out-of-scope pattern (\`${hitPattern}\`) declared in SECURITY.md.`,
+        evidence: { pattern: hitPattern },
+      });
+    } else if (isLikelyTestOrFixturePath(resolved)) {
+      results.push({
+        dimension: "security_scope",
+        status: "warning",
+        claim: resolved,
+        message: `Path \`${resolved}\` appears to be a test, fixture, example, or documentation file rather than production code.`,
+      });
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Dimension 6: Lightweight non-test call-site reachability hint for verified symbols.
+ */
+export function verifyReachability(claims: ExtractedClaims, index: RepoIndex): ClaimResult[] {
+  const results: ClaimResult[] = [];
+
+  for (const sym of claims.symbols) {
+    const hits = index.symbolsByName.get(sym) ?? [];
+    if (hits.length === 0) continue;
+
+    const bare = sym.includes(".") ? sym.split(".").pop()! : sym;
+    const allInTests = hits.every((h) => isLikelyTestOrFixturePath(h.filePath));
+    if (allInTests) {
+      results.push({
+        dimension: "reachability",
+        status: "warning",
+        claim: sym,
+        message: `Symbol \`${sym}\` is only defined in test/fixture/example files (${hits[0]!.filePath}).`,
+      });
+      continue;
+    }
+
+    const callRe = new RegExp(`\\b${bare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g");
+    let nonTestRefs = 0;
+    for (const [file, content] of index.fileContents.entries()) {
+      if (isLikelyTestOrFixturePath(file)) continue;
+      const matches = content.match(callRe);
+      if (matches) nonTestRefs += matches.length;
+    }
+    // Subtract definitions themselves.
+    const externalRefs = Math.max(0, nonTestRefs - hits.length);
+    if (externalRefs === 0) {
+      results.push({
+        dimension: "reachability",
+        status: "warning",
+        claim: sym,
+        message: `Symbol \`${sym}\` has 0 references outside its definition in non-test source files (may be unused/dead code or dynamically invoked).`,
+        evidence: { externalRefs },
+      });
+    }
+  }
+
+  return results;
+}
+
+export function resolvePathInIndex(claimed: string, index: RepoIndex): string | undefined {
+  if (index.files.has(claimed)) return claimed;
+  for (const f of index.files) {
+    if (f.endsWith(`/${claimed}`)) return f;
+  }
+  return undefined;
+}
+
+export function loadSecurityMd(repoPath: string, customSecurityMd?: string): string[] {
+  const candidates = customSecurityMd
+    ? [path.resolve(repoPath, customSecurityMd)]
+    : [
+        path.join(repoPath, "SECURITY.md"),
+        path.join(repoPath, ".github", "SECURITY.md"),
+        path.join(repoPath, "docs", "SECURITY.md"),
+      ];
+  for (const file of candidates) {
+    if (fs.existsSync(file) && fs.statSync(file).isFile()) {
+      return parseSecurityMdOutOfScope(fs.readFileSync(file, "utf-8"));
+    }
+  }
+  return [];
+}
