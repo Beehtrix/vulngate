@@ -1,21 +1,54 @@
 import type { DependencyClaim, ExtractedClaims, LineClaim, SnippetClaim } from "../types.js";
 
 const FENCED_BLOCK_RE = /```([a-zA-Z0-9_-]*)\r?\n([\s\S]*?)```/g;
-const FILE_LINE_RE =
-  /(?<![A-Za-z0-9_/@.-])([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.\-[\]]+)+\.[A-Za-z0-9]{1,8})(?:(?::|#L)(\d+)(?:(?:-|-#L)(\d+))?)?/g;
-const ROOT_FILE_RE =
-  /`([A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|c|cpp|h|hpp|php|rb|json|ya?ml|toml|md))(?::(\d+)(?:-(\d+))?)?`/g;
-const BACKTICK_SYMBOL_RE = /`([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\(\)`/g;
-const PROSE_FUNC_RE =
-  /\b(?:function|method|handler|class|endpoint|symbol)\s+`?([A-Za-z_][A-Za-z0-9_]{2,}(?:\.[A-Za-z_][A-Za-z0-9_]{2,})?)(?:\(\))?`?/gi;
+
+// Curated real source/config/doc file extensions — prevents false paths like `t/evil.example` or `8000/127.0.0.1`.
+const KNOWN_EXTS =
+  "(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|go|rs|java|kt|kts|scala|c|h|cc|cpp|cxx|hpp|cs|php|rb|swift|lua|sh|bash|zsh|ps1|sql|json|ya?ml|toml|xml|html?|css|scss|less|md|markdown|txt|env|lock|gradle|cfg|ini|conf|proto|graphql|gql|vue|svelte|ets|dockerfile|mk)";
+
+const FILE_LINE_RE = new RegExp(
+  `(?<![A-Za-z0-9_/@.-])([A-Za-z0-9_.-]+(?:\\/[A-Za-z0-9_.\\-[\\]]+)+\\.${KNOWN_EXTS})(?:(?::|#L)(\\d+)(?:(?:-|-#L)(\\d+))?)?(?![A-Za-z0-9_/-])`,
+  "gi",
+);
+
+const ROOT_FILE_RE = new RegExp(
+  "`([A-Za-z0-9_.-]+\\." + KNOWN_EXTS + ")(?::(\\d+)(?:-(\\d+))?)?`",
+  "gi",
+);
+
+// GitHub / GitLab / Gitee blob permalink extractor: https://github.com/org/repo/blob/<ref>/path/file.ts#L10-L20
+const BLOB_URL_RE = new RegExp(
+  `https?:\\/\\/(?:github\\.com|gitlab\\.com|gitee\\.com|gitcode\\.com)\\/[^/\\s]+\\/[^/\\s]+\\/(?:blob|tree)\\/[^/\\s]+\\/([A-Za-z0-9_./\\-[\\]]+\\.${KNOWN_EXTS})(?:#L(\\d+)(?:-L?(\\d+))?)?`,
+  "gi",
+);
+
+// JS/TS stack trace: `at verifyToken (src/auth.ts:42:10)` and Python trace: `File "app/auth.py", line 42, in verify_jwt`
+const JS_STACK_RE = new RegExp(
+  `\\bat\\s+([A-Za-z_$][A-Za-z0-9_$.]*)\\s+\\(([A-Za-z0-9_./\\-]+\\.${KNOWN_EXTS}):(\\d+)(?::\\d+)?\\)`,
+  "g",
+);
+const PY_STACK_RE = /File\s+"([^"\r\n]+\.py)",\s+line\s+(\d+),\s+in\s+([A-Za-z_][A-Za-z0-9_]*)/g;
+
+// Backticked calls including arguments: `validator('json')`, `extractArchiveSafe(a, b)`, `stream.onAbort()`
+const BACKTICK_CALL_RE = /`([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\([^)\r\n]{0,60}\)`/g;
+
+// Prose keyword + backticked symbol OR unmistakably code-shaped identifier (camelCase/snake_case/dotted/parens).
+const PROSE_BACKTICK_SYM_RE =
+  /\b(?:function|method|handler|class|endpoint|symbol|helper)\s+`([A-Za-z_][A-Za-z0-9_]{2,}(?:\.[A-Za-z_][A-Za-z0-9_]{2,})?)(?:\([^)\r\n]{0,40}\))?`/gi;
+const PROSE_CODE_SHAPE_SYM_RE =
+  /\b(?:function|method|handler|class|endpoint|symbol)\s+([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?\(\)|[a-z][a-z0-9]*_[a-z0-9_]+|[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*|[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*)\b/g;
+
+// Package version claims — allow sentence-ending punctuation like `tar@6.1.0.`!
 const PKG_AT_VER_RE =
-  /(?:`|(?<![A-Za-z0-9_./-]))((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z][a-z0-9._-]{1,60})@v?(\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9.-]+)?)(?:`|(?![A-Za-z0-9_.-]))/g;
+  /(?:`|(?<![A-Za-z0-9_./-]))((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z][a-z0-9._-]{1,60})@v?(\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9.-]+)?)(?:`|(?![A-Za-z0-9_-]|\.\d))/g;
 const PKG_WORD_VER_RE =
-  /\b(?:package|dependency|library|module)\s+`?((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z][a-z0-9._-]{1,50})`?\s+(?:version|v)\s*`?v?(\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9.-]+)?)`?/gi;
+  /\b(?:package|dependency|library|module)\s+`?((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z][a-z0-9._-]{1,50})`?\s+(?:version|v)\s*`?v?(\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9.-]+)?)`?(?![A-Za-z0-9_-]|\.\d)/gi;
+
 const CVE_RE = /\bCVE-\d{4}-\d{4,7}\b/gi;
 const CWE_RE = /\bCWE-\d{1,4}\b/gi;
 
 const IGNORED_PATH_PREFIXES = ["http://", "https://", "mailto:"];
+
 const IGNORED_SYMBOL_WORDS = new Set([
   "main",
   "init",
@@ -41,7 +74,7 @@ const IGNORED_SYMBOL_WORDS = new Set([
   "npm",
   "pip",
   "git",
-  // Common language builtins & stdlib sinks frequently cited in valid security reports
+  // Common language builtins, stdlib sinks, and runtime primitives
   "eval",
   "exec",
   "execsync",
@@ -72,6 +105,44 @@ const IGNORED_SYMBOL_WORDS = new Set([
   "query",
   "send",
   "redirect",
+  "tostring",
+  "valueof",
+  "hasownproperty",
+]);
+
+const BUILTIN_OWNER_PREFIXES = new Set([
+  "object",
+  "array",
+  "string",
+  "number",
+  "boolean",
+  "symbol",
+  "json",
+  "math",
+  "date",
+  "regexp",
+  "promise",
+  "error",
+  "url",
+  "headers",
+  "request",
+  "response",
+  "buffer",
+  "process",
+  "console",
+  "window",
+  "document",
+  "xmlhttprequest",
+  "fs",
+  "path",
+  "os",
+  "sys",
+  "re",
+  "http",
+  "https",
+  "urllib",
+  "subprocess",
+  "child_process",
 ]);
 
 function normalizePath(raw: string): string {
@@ -79,14 +150,98 @@ function normalizePath(raw: string): string {
 }
 
 function looksLikeUrl(fullText: string, index: number): boolean {
-  const prefix = fullText.slice(Math.max(0, index - 10), index).toLowerCase();
+  const prefix = fullText.slice(Math.max(0, index - 12), index).toLowerCase();
   return IGNORED_PATH_PREFIXES.some((p) => prefix.includes(p)) || prefix.endsWith("://");
+}
+
+const STDLIB_DOTTED_METHODS = new Set([
+  "startswith",
+  "endswith",
+  "includes",
+  "indexof",
+  "lastindexof",
+  "replace",
+  "replaceall",
+  "split",
+  "slice",
+  "substr",
+  "substring",
+  "trim",
+  "trimstart",
+  "trimend",
+  "tolowercase",
+  "touppercase",
+  "match",
+  "matchall",
+  "search",
+  "push",
+  "pop",
+  "shift",
+  "unshift",
+  "map",
+  "filter",
+  "reduce",
+  "foreach",
+  "find",
+  "some",
+  "every",
+  "concat",
+  "append",
+  "extend",
+  "keys",
+  "values",
+  "entries",
+  "get",
+  "set",
+  "has",
+  "delete",
+  "add",
+  "clear",
+  "close",
+  "strip",
+  "lstrip",
+  "rstrip",
+  "lower",
+  "upper",
+  "items",
+  "use",
+  "listen",
+]);
+
+function isIgnoredSymbol(sym: string): boolean {
+  const cleaned = sym.replace(/\(\)$/, "").trim();
+  if (cleaned.length < 3) return true;
+  const lower = cleaned.toLowerCase();
+  if (IGNORED_SYMBOL_WORDS.has(lower)) return true;
+  if (cleaned.includes(".")) {
+    const parts = cleaned.split(".");
+    const owner = parts[0]!.toLowerCase();
+    const member = parts[parts.length - 1]!.toLowerCase();
+    if (BUILTIN_OWNER_PREFIXES.has(owner)) return true;
+    if (STDLIB_DOTTED_METHODS.has(member)) return true;
+  }
+  return false;
+}
+
+function normalizeDiffBlock(code: string, lang?: string): string {
+  if (lang !== "diff" && lang !== "patch") return code;
+  const kept: string[] = [];
+  for (const line of code.split(/\r?\n/)) {
+    if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@")) continue;
+    if (line.startsWith("+")) continue; // Added patch line is not yet in vulnerable HEAD
+    if (line.startsWith("-") || line.startsWith(" ")) kept.push(line.slice(1));
+    else kept.push(line);
+  }
+  return kept.join("\n").trim();
 }
 
 function looksLikeCodeLine(code: string): boolean {
   const trimmed = code.trim();
   if (trimmed.length < 16) return false;
-  return /[{};()=>[\]=:]/.test(trimmed) || /\b(def|class|function|const|let|var|func|return|import|if|for)\b/.test(trimmed);
+  return (
+    /[{};()=>[\]=:]/.test(trimmed) ||
+    /\b(def|class|function|const|let|var|func|fn|pub|public|private|return|import|if|for)\b/.test(trimmed)
+  );
 }
 
 export function extractClaimsFromMarkdown(markdown: string): ExtractedClaims {
@@ -100,8 +255,46 @@ export function extractClaimsFromMarkdown(markdown: string): ExtractedClaims {
   const cveIds = new Set<string>();
   const cweIds = new Set<string>();
 
-  // 1. Extract fenced code blocks first so regexes don't misparse code snippets as prose paths.
-  const proseSegments: { text: string; offset: number }[] = [];
+  const addLineRef = (p: string, startLine: number, endLine?: number): void => {
+    const key = `${p}:${startLine}-${endLine ?? ""}`;
+    if (!lineRefKeys.has(key)) {
+      lineRefKeys.add(key);
+      lineRefs.push({ path: p, startLine, endLine });
+    }
+  };
+
+  const addSymbol = (raw: string): void => {
+    const cleaned = raw.replace(/\(\)$/, "").trim();
+    if (!isIgnoredSymbol(cleaned)) {
+      symbols.add(cleaned);
+    }
+  };
+
+  // 1. Extract GitHub/GitLab/Gitee blob permalink references first
+  for (const m of markdown.matchAll(BLOB_URL_RE)) {
+    const p = normalizePath(m[1]!);
+    filePaths.add(p);
+    if (m[2]) {
+      addLineRef(p, Number.parseInt(m[2], 10), m[3] ? Number.parseInt(m[3], 10) : undefined);
+    }
+  }
+
+  // 2. Extract stack traces (JS/TS and Python) anywhere in report
+  for (const m of markdown.matchAll(JS_STACK_RE)) {
+    addSymbol(m[1]!);
+    const p = normalizePath(m[2]!);
+    filePaths.add(p);
+    addLineRef(p, Number.parseInt(m[3]!, 10));
+  }
+  for (const m of markdown.matchAll(PY_STACK_RE)) {
+    const p = normalizePath(m[1]!);
+    filePaths.add(p);
+    addLineRef(p, Number.parseInt(m[2]!, 10));
+    if (m[3] && m[3] !== "<module>") addSymbol(m[3]);
+  }
+
+  // 3. Extract fenced code blocks & separate prose
+  const proseSegments: string[] = [];
   let cursor = 0;
   let lastPathMention: string | undefined;
   let lastLineMention: number | undefined;
@@ -109,12 +302,15 @@ export function extractClaimsFromMarkdown(markdown: string): ExtractedClaims {
   for (const match of markdown.matchAll(FENCED_BLOCK_RE)) {
     const startIdx = match.index ?? 0;
     const before = markdown.slice(cursor, startIdx);
-    proseSegments.push({ text: before, offset: cursor });
+    proseSegments.push(before);
 
-    // Look for nearest path:line mention in the 240 chars right before this fenced block.
-    const nearBefore = before.slice(-240);
+    const nearBefore = before.slice(-260);
     let nearPath: string | undefined;
     let nearLine: number | undefined;
+    for (const bm of nearBefore.matchAll(BLOB_URL_RE)) {
+      nearPath = normalizePath(bm[1]!);
+      nearLine = bm[2] ? Number.parseInt(bm[2], 10) : undefined;
+    }
     for (const pm of nearBefore.matchAll(FILE_LINE_RE)) {
       if (!looksLikeUrl(nearBefore, pm.index ?? 0)) {
         nearPath = normalizePath(pm[1]!);
@@ -127,12 +323,15 @@ export function extractClaimsFromMarkdown(markdown: string): ExtractedClaims {
     }
 
     const lang = (match[1] ?? "").trim().toLowerCase() || undefined;
-    const code = (match[2] ?? "").trim();
-    const isShellBlock = lang === "bash" || lang === "sh" || lang === "shell" || lang === "console" || lang === "powershell";
-    if (!isShellBlock && looksLikeCodeLine(code)) {
+    const rawCode = (match[2] ?? "").trim();
+    const isShellBlock =
+      lang === "bash" || lang === "sh" || lang === "shell" || lang === "console" || lang === "powershell" || lang === "http";
+    const normalizedCode = normalizeDiffBlock(rawCode, lang);
+
+    if (!isShellBlock && looksLikeCodeLine(normalizedCode)) {
       snippets.push({
         language: lang,
-        code,
+        code: normalizedCode,
         associatedPath: nearPath ?? lastPathMention,
         associatedStartLine: nearLine ?? lastLineMention,
       });
@@ -140,25 +339,19 @@ export function extractClaimsFromMarkdown(markdown: string): ExtractedClaims {
 
     cursor = startIdx + match[0].length;
   }
-  proseSegments.push({ text: markdown.slice(cursor), offset: cursor });
-  const prose = proseSegments.map((s) => s.text).join("\n");
+  proseSegments.push(markdown.slice(cursor));
+  const prose = proseSegments.join("\n");
 
-  // 2. File paths & line numbers in prose
+  // 4. File paths & line numbers in prose
   for (const m of prose.matchAll(FILE_LINE_RE)) {
     const idx = m.index ?? 0;
     if (looksLikeUrl(prose, idx)) continue;
     const p = normalizePath(m[1]!);
-    // Filter out obvious domain-like strings such as example.com/foo.html?
     if (/^(?:www\.|github\.com|gitlab\.com|npmjs\.com|pypi\.org|localhost)/i.test(p)) continue;
+    if (/^\d+\.\d+\.\d+/.test(p)) continue;
     filePaths.add(p);
     if (m[2]) {
-      const startLine = Number.parseInt(m[2], 10);
-      const endLine = m[3] ? Number.parseInt(m[3], 10) : undefined;
-      const key = `${p}:${startLine}-${endLine ?? ""}`;
-      if (!lineRefKeys.has(key)) {
-        lineRefKeys.add(key);
-        lineRefs.push({ path: p, startLine, endLine });
-      }
+      addLineRef(p, Number.parseInt(m[2], 10), m[3] ? Number.parseInt(m[3], 10) : undefined);
     }
   }
 
@@ -166,35 +359,19 @@ export function extractClaimsFromMarkdown(markdown: string): ExtractedClaims {
     const p = normalizePath(m[1]!);
     filePaths.add(p);
     if (m[2]) {
-      const startLine = Number.parseInt(m[2], 10);
-      const endLine = m[3] ? Number.parseInt(m[3], 10) : undefined;
-      const key = `${p}:${startLine}-${endLine ?? ""}`;
-      if (!lineRefKeys.has(key)) {
-        lineRefKeys.add(key);
-        lineRefs.push({ path: p, startLine, endLine });
-      }
+      addLineRef(p, Number.parseInt(m[2], 10), m[3] ? Number.parseInt(m[3], 10) : undefined);
     }
   }
 
-  // 3. Symbol claims (backtick `foo()` or "function `bar`")
-  for (const m of prose.matchAll(BACKTICK_SYMBOL_RE)) {
-    const sym = m[1]!;
-    if (!IGNORED_SYMBOL_WORDS.has(sym.toLowerCase()) && sym.length >= 3) {
-      symbols.add(sym);
-    }
-  }
-  for (const m of prose.matchAll(PROSE_FUNC_RE)) {
-    const sym = m[1]!;
-    if (!IGNORED_SYMBOL_WORDS.has(sym.toLowerCase()) && sym.length >= 3) {
-      symbols.add(sym);
-    }
-  }
+  // 5. Symbol claims
+  for (const m of prose.matchAll(BACKTICK_CALL_RE)) addSymbol(m[1]!);
+  for (const m of prose.matchAll(PROSE_BACKTICK_SYM_RE)) addSymbol(m[1]!);
+  for (const m of prose.matchAll(PROSE_CODE_SHAPE_SYM_RE)) addSymbol(m[1]!);
 
-  // 4. Dependency version claims (pkg@1.2.3 or "package foo version 1.2.3")
+  // 6. Dependency version claims
   for (const m of prose.matchAll(PKG_AT_VER_RE)) {
     const name = m[1]!;
     const ver = m[2]!;
-    // Avoid emails like user@1.2.3
     const key = `${name.toLowerCase()}@${ver}`;
     if (!depKeys.has(key)) {
       depKeys.add(key);
@@ -211,7 +388,7 @@ export function extractClaimsFromMarkdown(markdown: string): ExtractedClaims {
     }
   }
 
-  // 5. CVE & CWE mentions
+  // 7. CVE & CWE mentions
   for (const m of markdown.matchAll(CVE_RE)) cveIds.add(m[0].toUpperCase());
   for (const m of markdown.matchAll(CWE_RE)) cweIds.add(m[0].toUpperCase());
 

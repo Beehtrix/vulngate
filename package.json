@@ -18,6 +18,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "bench": "tsx benchmark/run-benchmark.ts",
     "dev": "tsx src/cli.ts"
   },
   "keywords": [

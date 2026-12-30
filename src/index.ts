@@ -4,9 +4,12 @@ export { createDefaultLanguageRegistry, LanguageRegistry } from "./languages/reg
 export { TypeScriptJavaScriptAdapter } from "./languages/ts-js.js";
 export { PythonAdapter } from "./languages/python.js";
 export { GoAdapter } from "./languages/go.js";
+export { RustAdapter } from "./languages/rust.js";
+export { JavaAdapter } from "./languages/java.js";
 export { createDefaultLockfileRegistry, LockfileRegistry } from "./lockfiles/registry.js";
 export { NpmLockfileAdapter } from "./lockfiles/npm.js";
 export { PythonLockfileAdapter } from "./lockfiles/python.js";
+export { CargoGoModLockfileAdapter } from "./lockfiles/cargo-gomod.js";
 export { renderMarkdownCard } from "./reporters/markdown.js";
 export { renderTerminalReport } from "./reporters/terminal.js";
 export { renderSarifReport } from "./reporters/sarif.js";

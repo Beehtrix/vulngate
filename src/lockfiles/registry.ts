@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { LockfileAdapter } from "../types.js";
+import { CargoGoModLockfileAdapter } from "./cargo-gomod.js";
 import { NpmLockfileAdapter } from "./npm.js";
 import { PythonLockfileAdapter } from "./python.js";
 
@@ -24,5 +25,6 @@ export function createDefaultLockfileRegistry(): LockfileRegistry {
   const reg = new LockfileRegistry();
   reg.register(new NpmLockfileAdapter());
   reg.register(new PythonLockfileAdapter());
+  reg.register(new CargoGoModLockfileAdapter());
   return reg;
 }

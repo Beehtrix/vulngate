@@ -1,7 +1,9 @@
 import path from "node:path";
 import type { LanguageAdapter } from "../types.js";
 import { GoAdapter } from "./go.js";
+import { JavaAdapter } from "./java.js";
 import { PythonAdapter } from "./python.js";
+import { RustAdapter } from "./rust.js";
 import { TypeScriptJavaScriptAdapter } from "./ts-js.js";
 
 export class LanguageRegistry {
@@ -26,5 +28,7 @@ export function createDefaultLanguageRegistry(): LanguageRegistry {
   reg.register(new TypeScriptJavaScriptAdapter());
   reg.register(new PythonAdapter());
   reg.register(new GoAdapter());
+  reg.register(new RustAdapter());
+  reg.register(new JavaAdapter());
   return reg;
 }

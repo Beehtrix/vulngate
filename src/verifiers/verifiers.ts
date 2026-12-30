@@ -9,6 +9,7 @@ import type {
 import {
   checkGitHistoricalPath,
   closestMatches,
+  extractSemanticTokens,
   isLikelyTestOrFixturePath,
   tokenContainmentSimilarity,
   tokenizeCode,
@@ -172,6 +173,7 @@ export function verifySnippets(claims: ExtractedClaims, index: RepoIndex): Claim
   for (let i = 0; i < claims.snippets.length; i++) {
     const snip = claims.snippets[i]!;
     const snippetTokens = tokenizeCode(snip.code);
+    const snippetSemantic = extractSemanticTokens(snip.code);
     if (snippetTokens.length < 6) continue;
 
     const label = snip.associatedPath
@@ -215,7 +217,13 @@ export function verifySnippets(claims: ExtractedClaims, index: RepoIndex): Claim
       const step = Math.max(1, Math.floor(windowSize / 3));
       for (let start = 0; start < lines.length; start += step) {
         const chunk = lines.slice(start, start + windowSize).join("\n");
-        const score = tokenContainmentSimilarity(snippetTokens, tokenizeCode(chunk));
+        const rawScore = tokenContainmentSimilarity(snippetTokens, tokenizeCode(chunk));
+        const semScore =
+          snippetSemantic.length >= 3
+            ? tokenContainmentSimilarity(snippetSemantic, extractSemanticTokens(chunk))
+            : rawScore;
+        // Weight semantic identifiers heavily so matching punctuation/signatures cannot hide fabricated bodies.
+        const score = Number(Math.min(rawScore, 0.35 * rawScore + 0.65 * semScore).toFixed(3));
         if (score > bestScore) {
           bestScore = score;
           bestFile = file;

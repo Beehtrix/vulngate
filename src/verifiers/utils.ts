@@ -43,6 +43,53 @@ export function closestMatches(target: string, candidates: Iterable<string>, lim
   return scored.slice(0, limit).map((s) => s.value);
 }
 
+const BOILERPLATE_KEYWORDS = new Set([
+  "export",
+  "import",
+  "from",
+  "default",
+  "function",
+  "async",
+  "await",
+  "return",
+  "const",
+  "let",
+  "var",
+  "class",
+  "interface",
+  "type",
+  "public",
+  "private",
+  "protected",
+  "static",
+  "void",
+  "string",
+  "number",
+  "boolean",
+  "any",
+  "unknown",
+  "null",
+  "undefined",
+  "true",
+  "false",
+  "if",
+  "else",
+  "for",
+  "while",
+  "try",
+  "catch",
+  "throw",
+  "new",
+  "def",
+  "self",
+  "none",
+  "func",
+  "fn",
+  "pub",
+  "struct",
+  "impl",
+]);
+
 export function tokenizeCode(code: string): string[] {
   const withoutComments = code
     .replace(/\/\*[\s\S]*?\*\//g, " ")
@@ -50,6 +97,15 @@ export function tokenizeCode(code: string): string[] {
     .replace(/#[^\r\n]*/g, " ");
   const tokens = withoutComments.match(/[A-Za-z_][A-Za-z0-9_]*|\d+|[=<>!+-/*%&|{}()[\];:,.]/g);
   return tokens ?? [];
+}
+
+export function extractSemanticTokens(code: string): string[] {
+  const withoutComments = code
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/\/\/[^\r\n]*/g, " ")
+    .replace(/#[^\r\n]*/g, " ");
+  const ids = withoutComments.match(/[A-Za-z_][A-Za-z0-9_]{1,}/g) ?? [];
+  return ids.filter((tok) => !BOILERPLATE_KEYWORDS.has(tok.toLowerCase()));
 }
 
 /**

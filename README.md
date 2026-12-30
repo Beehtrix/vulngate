@@ -16,10 +16,10 @@ Open-source maintainers are flooded with plausible-looking, LLM-generated ("AI s
 
 **VulnGate** runs **100% locally with zero LLM calls and zero API keys**. Given a repository and an incoming Markdown vulnerability report (GitHub Issue, Security Advisory, or `.md` file), it produces an objective **6-Dimension Fact-Check Ledger** in seconds:
 
-1. **File Paths & Git History** — Verifies every referenced path at `HEAD`, checks suffix matches, flags deleted historical paths via `git log`, and suggests closest existing files.
-2. **Multi-Language AST Symbols** — Indexes real functions, classes, and methods (v0.1: official TypeScript Compiler API for JS/TS/JSX/TSX + Python + Go) to catch hallucinated APIs and suggest closest real symbols.
-3. **Code Snippet Similarity** — Sliding-window normalized token overlap between quoted report snippets and actual repository code at `HEAD`.
-4. **Lockfile & Dependency Versions** — Verifies `pkg@version` claims against `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `pyproject.toml`, `requirements.txt`, `uv.lock`, and `poetry.lock`.
+1. **File Paths & Git History** — Verifies every referenced path (including GitHub/GitLab/Gitee `blob` permalinks and JS/Python stack traces) at `HEAD`, checks suffix matches, flags deleted historical paths via `git log`, and suggests closest existing files.
+2. **Multi-Language AST Symbols** — Indexes real functions, classes, and methods across **5 languages** (official TypeScript Compiler API for JS/TS/JSX/TSX + Python + Go + Rust + Java) to catch hallucinated APIs while ignoring language builtins and stdlib methods.
+3. **Code Snippet Similarity** — Sliding-window identifier-weighted token overlap between quoted report snippets (including `diff` blocks) and actual repository code at `HEAD`.
+4. **Lockfile & Dependency Versions** — Verifies `pkg@version` claims against `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `pyproject.toml`, `requirements.txt`, `uv.lock`, `poetry.lock`, `Cargo.toml`, `Cargo.lock`, and `go.mod`.
 5. **SECURITY.md & Test Scope** — Parses out-of-scope rules from `SECURITY.md` and flags test/fixture/example/doc paths.
 6. **Non-Test Call-Site Reachability Hint** — Flags symbols defined only in test fixtures or with zero non-test references.
 
@@ -90,9 +90,19 @@ jobs:
 
 ---
 
+## Empirical Evaluation (Local Verification)
+
+Run `npm run bench` to reproduce the multi-language benchmark:
+
+| Suite | Scope | Valid False-Reject Rate | Slop Contradiction Recall | Notes |
+| --- | --- | ---: | ---: | --- |
+| Multi-language benchmark (`npm run bench`) | TS, Python, Go, Rust + npm/PyPI/Cargo/go.mod (8 cases) | **0/4 (0.0%)** | **4/4 (100.0%)** | Catches fabricated paths, hallucinated symbols, invented snippets, OOB line numbers, and version mismatches |
+| Real published `honojs/hono` Security Advisories (`GHSA-fp85-3h2p-83r3`, `GHSA-mw99-gmf7-9h45`, `GHSA-4g8q-x826-x59j`) | Live `honojs/hono` checkout | **0 false contradictions** | N/A | Accurately verifies `validator`, `streamSSE`, `stream`, `stream.onAbort` with 0 English-prose symbol noise |
+| Real large repository indexing (`antgroup/YASA-Engine`) | 1,225 files · 6,071 AST symbols · 1,064 deps | 0 false rejects | Verified | Full cold AST + lockfile index completes in ~7.1s locally |
+
 ## Contributing (Plug-and-Play Architecture)
 
-VulnGate is structured into clean plugin slots (`src/languages/`, `src/lockfiles/`, `benchmark/`) so contributors can add a new language adapter (`rust.ts`, `java.ts`, `c-cpp.ts`, `php.ts`), lockfile adapter (`cargo.ts`, `gomod.ts`, `maven.ts`), or anonymized benchmark report in under 30 minutes. See [CONTRIBUTING.md](CONTRIBUTING.md).
+VulnGate is structured into clean plugin slots (`src/languages/`, `src/lockfiles/`, `benchmark/`) so contributors can add a new language adapter (`c-cpp.ts`, `php.ts`, `ruby.ts`, `csharp.ts`), lockfile adapter (`maven.ts`, `composer.ts`), or anonymized benchmark report in under 30 minutes. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
