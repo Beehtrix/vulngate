@@ -9,6 +9,7 @@ inputs:
   report-path:
     description: "Path to a Markdown vulnerability report file (defaults to triggering issue body in GitHub Actions)."
     required: false
+    default: ""
   repo-path:
     description: "Path to the checked-out repository."
     required: false
@@ -33,13 +34,38 @@ inputs:
 outputs:
   verified-count:
     description: "Number of verified factual claims."
+    value: ${{ steps.verify.outputs.verified-count }}
   contradicted-count:
     description: "Number of contradicted factual claims."
+    value: ${{ steps.verify.outputs.contradicted-count }}
   warning-count:
     description: "Number of scope or reachability warnings."
+    value: ${{ steps.verify.outputs.warning-count }}
   summary:
     description: "One-line objective factual summary."
+    value: ${{ steps.verify.outputs.summary }}
 
 runs:
-  using: "node20"
-  main: "dist/action.js"
+  using: "composite"
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+
+    - name: Build VulnGate
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci && npm run build
+
+    - name: Run VulnGate verification
+      id: verify
+      shell: bash
+      env:
+        INPUT_REPORT-PATH: ${{ inputs.report-path }}
+        INPUT_REPO-PATH: ${{ inputs.repo-path }}
+        INPUT_SECURITY-MD: ${{ inputs.security-md }}
+        INPUT_COMMENT-ON-ISSUE: ${{ inputs.comment-on-issue }}
+        INPUT_FAIL-ON-CONTRADICTIONS: ${{ inputs.fail-on-contradictions }}
+        INPUT_GITHUB-TOKEN: ${{ inputs.github-token }}
+      run: node "${{ github.action_path }}/dist/action.js"

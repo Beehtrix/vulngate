@@ -21,3 +21,25 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      - run: npm run bench
+
+  action-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create grounded smoke report
+        run: |
+          cat <<'EOF' > /tmp/smoke_report.md
+          In `src/engine.ts:1`, `verifyReport()` indexes the repository using `commander@13.1.0`.
+          EOF
+      - name: Test composite GitHub Action locally
+        id: vg
+        uses: ./
+        with:
+          repo-path: "."
+          report-path: "/tmp/smoke_report.md"
+          fail-on-contradictions: "true"
+      - name: Assert Action outputs
+        run: |
+          echo "Summary: ${{ steps.vg.outputs.summary }}"
+          test "${{ steps.vg.outputs.contradicted-count }}" = "0"
