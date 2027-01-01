@@ -1,13 +1,84 @@
 import type { LanguageAdapter, SymbolInfo } from "../types.js";
 
 const SWIFT_TYPE_RE =
-  /^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*(?:(?:public|private|fileprivate|internal|open|package|final|indirect|nonisolated|distributed|isolated)\s+)*(class|struct|actor|enum|protocol|extension)\s+(?!(?:func|var|let|subscript|init|deinit|static|final|override|private|public|internal|open|fileprivate)\b)([A-Za-z_][A-Za-z0-9_]*)/;
+  /^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*(?:(?:public|private|fileprivate|internal|open|package|final|indirect|nonisolated|distributed|isolated)\s+)*(class|struct|actor|enum|protocol|extension)\s+(?!(?:func|var|let|subscript|init|deinit|static|final|override|private|public|internal|open|fileprivate)\b)([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)/;
 const SWIFT_FUNC_RE =
   /^\s*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*(?:(?:public|private|fileprivate|internal|open|package|static|class|final|override|mutating|nonmutating|convenience|required|nonisolated|distributed|isolated|dynamic)\s+)*func\s+(?:`([^`]+)`|([A-Za-z_][A-Za-z0-9_]*))/;
 
 interface ScanState {
   blockDepth: number;
-  inMultilineString: boolean;
+  /** Hash count of the open multiline string literal, or null when outside one. */
+  multilineHashes: number | null;
+}
+
+/** Skips a single-line string literal starting at its first quote. */
+function skipSingleLineString(raw: string, quote: number, hashes: number): number {
+  const close = '"' + "#".repeat(hashes);
+  const escape = "\\" + "#".repeat(hashes);
+  let i = quote + 1;
+  while (i < raw.length) {
+    if (raw.startsWith(escape, i)) {
+      const next = raw[i + escape.length];
+      if (next === "(") {
+        i = skipInterpolation(raw, i + escape.length + 1);
+        continue;
+      }
+      i += escape.length + (next === undefined ? 0 : 1);
+      continue;
+    }
+    if (raw.startsWith(close, i)) return i + close.length;
+    i++;
+  }
+  return i;
+}
+
+/** Skips the code inside `\( ... )` in a string literal, including nested strings and comments. */
+function skipInterpolation(raw: string, start: number): number {
+  let depth = 1;
+  let i = start;
+  while (i < raw.length) {
+    const ch = raw[i]!;
+    if (ch === "/" && raw[i + 1] === "/") return raw.length;
+    if (ch === "/" && raw[i + 1] === "*") {
+      const end = raw.indexOf("*/", i + 2);
+      if (end === -1) return raw.length;
+      i = end + 2;
+      continue;
+    }
+    if (ch === "#") {
+      let j = i;
+      while (raw[j] === "#") j++;
+      const hashes = j - i;
+      if (raw[j] === '"') {
+        if (raw.startsWith('"""', j)) {
+          const close = '"""' + "#".repeat(hashes);
+          const end = raw.indexOf(close, j + 3);
+          i = end === -1 ? raw.length : end + close.length;
+        } else {
+          i = skipSingleLineString(raw, j, hashes);
+        }
+        continue;
+      }
+    }
+    if (ch === '"') {
+      if (raw.startsWith('"""', i)) {
+        const end = raw.indexOf('"""', i + 3);
+        i = end === -1 ? raw.length : end + 3;
+      } else {
+        i = skipSingleLineString(raw, i, 0);
+      }
+      continue;
+    }
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      i++;
+      if (depth === 0) return i;
+      continue;
+    }
+    i++;
+  }
+  return i;
 }
 
 /** Removes comments and string literals from one line, keeping code and brace characters. */
@@ -15,13 +86,13 @@ function cleanLine(raw: string, state: ScanState): string {
   let out = "";
   let i = 0;
   while (i < raw.length) {
-    if (state.inMultilineString) {
-      if (raw.startsWith('"""', i)) {
-        state.inMultilineString = false;
-        i += 3;
-      } else {
-        i++;
-      }
+    if (state.multilineHashes !== null) {
+      const close = '"""' + "#".repeat(state.multilineHashes);
+      const end = raw.indexOf(close, i);
+      if (end === -1) return out;
+      i = end + close.length;
+      state.multilineHashes = null;
+      out += " ";
       continue;
     }
     if (state.blockDepth > 0) {
@@ -37,31 +108,50 @@ function cleanLine(raw: string, state: ScanState): string {
       continue;
     }
     const ch = raw[i]!;
-    const next = raw[i + 1];
-    if (ch === "/" && next === "/") break;
-    if (ch === "/" && next === "*") {
+    if (ch === "/" && raw[i + 1] === "/") break;
+    if (ch === "/" && raw[i + 1] === "*") {
       state.blockDepth++;
       i += 2;
       continue;
     }
-    if (ch === '"') {
-      if (raw.startsWith('"""', i)) {
-        state.inMultilineString = true;
-        i += 3;
+    if (ch === "#") {
+      let j = i;
+      while (raw[j] === "#") j++;
+      const hashes = j - i;
+      if (raw.startsWith('"""', j)) {
+        const close = '"""' + "#".repeat(hashes);
+        state.multilineHashes = hashes;
+        i = j + 3;
+        const end = raw.indexOf(close, i);
+        if (end !== -1) {
+          i = end + close.length;
+          state.multilineHashes = null;
+        }
+        out += " ";
         continue;
       }
-      i++;
-      while (i < raw.length) {
-        if (raw[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (raw[i] === '"') {
-          i++;
-          break;
-        }
-        i++;
+      if (raw[j] === '"') {
+        i = skipSingleLineString(raw, j, hashes);
+        out += " ";
+        continue;
       }
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === '"') {
+      if (raw.startsWith('"""', i)) {
+        state.multilineHashes = 0;
+        i += 3;
+        const end = raw.indexOf('"""', i);
+        if (end !== -1) {
+          i = end + 3;
+          state.multilineHashes = null;
+        }
+        out += " ";
+        continue;
+      }
+      i = skipSingleLineString(raw, i, 0);
       out += " ";
       continue;
     }
@@ -71,19 +161,11 @@ function cleanLine(raw: string, state: ScanState): string {
   return out;
 }
 
-function countBraceDelta(line: string): number {
-  let delta = 0;
-  for (const ch of line) {
-    if (ch === "{") delta++;
-    else if (ch === "}") delta--;
-  }
-  return delta;
-}
-
 /**
  * Lightweight zero-native-dependency Swift symbol adapter (`.swift`).
  * Extracts classes, structs, actors, enums, protocols, and functions/methods
- * (including `extension` members), skipping nested block comments and string literals.
+ * (including `extension` members), skipping nested block comments and single-line,
+ * multiline, raw, and interpolated string literals.
  */
 export class SwiftAdapter implements LanguageAdapter {
   readonly name = "swift";
@@ -93,7 +175,7 @@ export class SwiftAdapter implements LanguageAdapter {
     const lines = content.split(/\r?\n/);
     const symbols: SymbolInfo[] = [];
     const typeStack: Array<{ name: string; depth: number; opened: boolean }> = [];
-    const state: ScanState = { blockDepth: 0, inMultilineString: false };
+    const state: ScanState = { blockDepth: 0, multilineHashes: null };
     let braceDepth = 0;
 
     for (let i = 0; i < lines.length; i++) {
@@ -134,14 +216,20 @@ export class SwiftAdapter implements LanguageAdapter {
         }
       }
 
-      braceDepth += countBraceDelta(cleaned);
-      for (const entry of typeStack) {
-        if (!entry.opened && braceDepth >= entry.depth) entry.opened = true;
-      }
-      while (typeStack.length > 0) {
-        const top = typeStack[typeStack.length - 1]!;
-        if (top.opened && braceDepth < top.depth) typeStack.pop();
-        else break;
+      for (const ch of cleaned) {
+        if (ch === "{") {
+          braceDepth++;
+          for (const entry of typeStack) {
+            if (!entry.opened && braceDepth >= entry.depth) entry.opened = true;
+          }
+        } else if (ch === "}") {
+          braceDepth--;
+          while (typeStack.length > 0) {
+            const top = typeStack[typeStack.length - 1]!;
+            if (top.opened && braceDepth < top.depth) typeStack.pop();
+            else break;
+          }
+        }
       }
     }
 

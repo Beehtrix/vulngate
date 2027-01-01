@@ -134,4 +134,69 @@ describe("SwiftAdapter", () => {
     const syms = adapter.extractSymbols(code, "Sources/Keywords.swift");
     expect(syms.map((s) => `${s.kind}:${s.qualifiedName}`)).toEqual(["function:default"]);
   });
+
+  it("handles string interpolation with nested quotes and comment-like text", () => {
+    const code = [
+      "func logPath(_ suffix: String?) -> String {",
+      "    let log = \"path \\(suffix ?? \"/*\")\"",
+      "    return log",
+      "}",
+      "func after() {}",
+      "",
+    ].join("\n");
+    const syms = adapter.extractSymbols(code, "Sources/Log.swift");
+    expect(syms.map((s) => `${s.kind}:${s.qualifiedName}`)).toEqual(["function:logPath", "function:after"]);
+  });
+
+  it("matches the hash delimiters of raw string literals", () => {
+    const code = [
+      "let sql = #\"\"\"",
+      "\"\"\" text",
+      "func notAFunction() {}",
+      "\"\"\"#",
+      "func real() {}",
+      "let pattern = #\"func alsoNotReal() {}\"#",
+      "func after() {}",
+      "",
+    ].join("\n");
+    const syms = adapter.extractSymbols(code, "Sources/SQL.swift");
+    expect(syms.map((s) => `${s.kind}:${s.qualifiedName}`)).toEqual(["function:real", "function:after"]);
+  });
+
+  it("closes type scopes that open and close on the same line", () => {
+    const code = [
+      "class Outer {",
+      "    struct Marker {}",
+      "    func check() {}",
+      "    func other() { Marker() }",
+      "}",
+      "struct Pair {",
+      "    func first() {}",
+      "    func second() {}",
+      "}",
+      "",
+    ].join("\n");
+    const syms = adapter.extractSymbols(code, "Sources/Outer.swift");
+    expect(syms.map((s) => `${s.kind}:${s.qualifiedName}`)).toEqual([
+      "class:Outer",
+      "class:Marker",
+      "method:Outer.check",
+      "method:Outer.other",
+      "class:Pair",
+      "method:Pair.first",
+      "method:Pair.second",
+    ]);
+  });
+
+  it("keeps dot-separated targets of qualified extensions", () => {
+    const code = [
+      "extension Outer.Inner {",
+      "    func check() {}",
+      "}",
+      "func outer() {}",
+      "",
+    ].join("\n");
+    const syms = adapter.extractSymbols(code, "Sources/Outer+Inner.swift");
+    expect(syms.map((s) => `${s.kind}:${s.qualifiedName}`)).toEqual(["method:Outer.Inner.check", "function:outer"]);
+  });
 });
