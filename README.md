@@ -21,7 +21,7 @@ Open-source maintainers are flooded with plausible-looking, LLM-generated ("AI s
 1. **File Paths & Git History** — Verifies every referenced path (including GitHub/GitLab/Gitee `blob` permalinks and JS/Python stack traces) at `HEAD`, checks suffix matches, flags deleted historical paths via `git log`, and suggests closest existing files.
 2. **Multi-Language AST Symbols** — Indexes real functions, classes, and methods across **10 languages** (official TypeScript Compiler API for JS/TS/JSX/TSX + Python + Go + Rust + Java + C/C++ + PHP + Ruby + C# + Swift) to catch hallucinated APIs while ignoring language builtins and stdlib methods.
 3. **Code Snippet Similarity & Fabricated-Call Detection** — Sliding-window identifier-weighted token overlap between quoted report snippets (including `diff` blocks) and actual `HEAD` code, plus cross-language detection of fabricated body calls (e.g., borrowing a real function signature while inventing `strcpy()`/`system()`).
-4. **Lockfile & Dependency Versions** — Verifies `pkg@version` claims (including scoped npm `@scope/pkg`, Composer `vendor/pkg`, and Go `host/org/repo`) against `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `pyproject.toml`, `requirements.txt`, `uv.lock`, `poetry.lock`, `Cargo.toml`, `Cargo.lock`, `go.mod`, `pom.xml` (with `<properties>` interpolation), `build.gradle`, `build.gradle.kts`, `composer.json`, `composer.lock`, and `Gemfile.lock`.
+4. **Lockfile & Dependency Versions** — Verifies `pkg@version` claims (including scoped npm `@scope/pkg`, Composer `vendor/pkg`, and Go `host/org/repo`) against `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` (Classic v1 & Berry v2–v4), `pyproject.toml`, `requirements.txt`, `uv.lock`, `poetry.lock`, `Cargo.toml`, `Cargo.lock`, `go.mod`, `pom.xml` (with `<properties>` interpolation), `build.gradle`, `build.gradle.kts`, `composer.json`, `composer.lock`, and `Gemfile.lock`.
 5. **SECURITY.md & Test Scope** — Parses out-of-scope rules from `SECURITY.md` and flags test/fixture/example/doc paths.
 6. **Non-Test Call-Site Reachability Hint** — Flags symbols defined only in test fixtures or with zero non-test references.
 
@@ -109,7 +109,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: liuhaolin07/vulngate@v0.4.1
+      - uses: liuhaolin07/vulngate@v0.5.0
         with:
           comment-on-issue: "true"
 ```
@@ -146,7 +146,7 @@ VulnGate is structured into clean plugin slots (`src/languages/`, `src/lockfiles
 5. **`SECURITY.md` 排除范围与测试夹具路径核验**
 6. **非测试源码引用可达性提示**
 
-安装使用：可直接 `npx vulngate verify --repo . --report report.md`、**单次索引批量分诊** `vulngate batch --repo . --reports-dir ./issues`，或以零依赖 stdio **MCP Server**（`npx -y vulngate mcp --allow-root /path/to/workspaces`）接入 Claude Desktop / Cursor / Windsurf；GitHub Action（`liuhaolin07/vulngate@v0.4.1`）已支持幂等更新同一条核验评论（不刷屏）。欢迎通过 PR 扩展 NuGet / Kotlin / `README_ZH.md` / 基准集，详见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [`good first issue`](https://github.com/liuhaolin07/vulngate/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)。
+安装使用：可直接 `npx vulngate verify --repo . --report report.md`、**单次索引批量分诊** `vulngate batch --repo . --reports-dir ./issues`，或以零依赖 stdio **MCP Server**（`npx -y vulngate mcp --allow-root /path/to/workspaces`）接入 Claude Desktop / Cursor / Windsurf；GitHub Action（`liuhaolin07/vulngate@v0.5.0`）已支持幂等更新同一条核验评论（不刷屏）。欢迎通过 PR 扩展 NuGet / Kotlin / Swift / `README_ZH.md` / 基准集，详见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [`good first issue`](https://github.com/liuhaolin07/vulngate/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)。
 
 ## License
 

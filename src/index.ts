@@ -1,6 +1,12 @@
 export { verifyReport, verifyWithIndex, buildRepoIndex, TOOL_VERSION } from "./engine.js";
 export type { RepoIndex } from "./verifiers/verifiers.js";
-export { verifyReportsBatch } from "./batch.js";
+export {
+  verifyReportsBatch,
+  renderBatchMarkdown,
+  renderBatchTerminal,
+  renderBatchSarif,
+  type BatchTriageReport,
+} from "./batch.js";
 export { extractClaimsFromMarkdown } from "./extractor/markdown-extractor.js";
 export { createDefaultLanguageRegistry, LanguageRegistry } from "./languages/registry.js";
 export { TypeScriptJavaScriptAdapter } from "./languages/ts-js.js";
@@ -19,6 +25,8 @@ export { CargoGoModLockfileAdapter } from "./lockfiles/cargo-gomod.js";
 export { JvmLockfileAdapter } from "./lockfiles/maven-gradle.js";
 export { ComposerLockfileAdapter } from "./lockfiles/composer.js";
 export { RubyLockfileAdapter } from "./lockfiles/ruby.js";
+export { YarnLockfileAdapter } from "./lockfiles/yarn.js";
+export { loadPolicy, discoverPolicy, applyPolicyToReport, type VulnGatePolicy } from "./policy.js";
 export { renderMarkdownCard } from "./reporters/markdown.js";
 export { renderTerminalReport } from "./reporters/terminal.js";
 export { renderSarifReport } from "./reporters/sarif.js";
