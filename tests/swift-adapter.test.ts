@@ -199,4 +199,42 @@ describe("SwiftAdapter", () => {
     const syms = adapter.extractSymbols(code, "Sources/Outer+Inner.swift");
     expect(syms.map((s) => `${s.kind}:${s.qualifiedName}`)).toEqual(["method:Outer.Inner.check", "function:outer"]);
   });
+
+  it("does not end multiline strings at escaped triple quotes", () => {
+    const code = [
+      "func real() {}",
+      "let plain = \"\"\"",
+      "\\\"\"\" text",
+      "func notAFunction() {}",
+      "\"\"\"",
+      "let raw = #\"\"\"",
+      "\\#\"\"\" text",
+      "func alsoNotAFunction() {}",
+      "\"\"\"#",
+      "func after() {}",
+      "",
+    ].join("\n");
+    const syms = adapter.extractSymbols(code, "Sources/Multiline.swift");
+    expect(syms.map((s) => `${s.kind}:${s.qualifiedName}`)).toEqual(["function:real", "function:after"]);
+  });
+
+  it("skips extended regex literals before comment and brace handling", () => {
+    const code = [
+      "let pattern = #/[/*]/#",
+      "func real() {}",
+      "let nested = ##/a/#/b/##",
+      "struct Box {",
+      "    func open() {}",
+      "}",
+      "func after() {}",
+      "",
+    ].join("\n");
+    const syms = adapter.extractSymbols(code, "Sources/Regex.swift");
+    expect(syms.map((s) => `${s.kind}:${s.qualifiedName}`)).toEqual([
+      "function:real",
+      "class:Box",
+      "method:Box.open",
+      "function:after",
+    ]);
+  });
 });
