@@ -19,7 +19,7 @@ Open-source maintainers are flooded with plausible-looking, LLM-generated ("AI s
 **VulnGate** runs **100% locally with zero LLM calls and zero API keys**. Given a repository and an incoming Markdown vulnerability report (GitHub Issue, Security Advisory, or `.md` file), it produces an objective **6-Dimension Fact-Check Ledger** in seconds:
 
 1. **File Paths & Git History** — Verifies every referenced path (including GitHub/GitLab/Gitee `blob` permalinks and JS/Python stack traces) at `HEAD`, checks suffix matches, flags deleted historical paths via `git log`, and suggests closest existing files.
-2. **Multi-Language AST Symbols** — Indexes real functions, classes, and methods across **9 languages** (official TypeScript Compiler API for JS/TS/JSX/TSX + Python + Go + Rust + Java + C/C++ + PHP + Ruby + C#) to catch hallucinated APIs while ignoring language builtins and stdlib methods.
+2. **Multi-Language AST Symbols** — Indexes real functions, classes, and methods across **10 languages** (official TypeScript Compiler API for JS/TS/JSX/TSX + Python + Go + Rust + Java + C/C++ + PHP + Ruby + C# + Swift) to catch hallucinated APIs while ignoring language builtins and stdlib methods.
 3. **Code Snippet Similarity & Fabricated-Call Detection** — Sliding-window identifier-weighted token overlap between quoted report snippets (including `diff` blocks) and actual `HEAD` code, plus cross-language detection of fabricated body calls (e.g., borrowing a real function signature while inventing `strcpy()`/`system()`).
 4. **Lockfile & Dependency Versions** — Verifies `pkg@version` claims (including scoped npm `@scope/pkg`, Composer `vendor/pkg`, and Go `host/org/repo`) against `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `pyproject.toml`, `requirements.txt`, `uv.lock`, `poetry.lock`, `Cargo.toml`, `Cargo.lock`, `go.mod`, `pom.xml` (with `<properties>` interpolation), `build.gradle`, `build.gradle.kts`, `composer.json`, `composer.lock`, and `Gemfile.lock`.
 5. **SECURITY.md & Test Scope** — Parses out-of-scope rules from `SECURITY.md` and flags test/fixture/example/doc paths.
@@ -120,17 +120,17 @@ Re-running on issue edits or re-labels updates the existing `<!-- vulngate-fact-
 
 ## Empirical Evaluation (Reproducible Ablation Benchmark)
 
-Run `npm run bench` to reproduce the **28-case** multi-language progressive & leave-one-out ablation benchmark across **all 9 languages & 6 lockfile ecosystems** (see [`benchmark/README.md`](benchmark/README.md)):
+Run `npm run bench` to reproduce the **28-case** multi-language progressive & leave-one-out ablation benchmark across **all 10 languages & 6 lockfile ecosystems** (see [`benchmark/README.md`](benchmark/README.md)):
 
 | Suite | Scope | Valid False-Reject Rate | Naive Path-Only Recall | VulnGate Full Recall | Notes |
 | --- | --- | ---: | ---: | ---: | --- |
-| **28-case progressive & LOO ablation (`npm run bench`)** | TS/JS, Python, Go, Rust, Java, C/C++, PHP, Ruby, C# + npm/PyPI/Cargo/go.mod/Maven/Composer/Gemfile.lock | **0/14 (0.0%)** | 1/14 (7.1%) | **14/14 (100.0%)** | Every factor carries positive LOO marginal value (`-path`: 1, `-line_bounds`: 1, `-ast_symbol`: 3, `-snippet_overlap`: 1, `-fabricated_calls`: 2, `-dependency`: 5) |
+| **28-case progressive & LOO ablation (`npm run bench`)** | TS/JS, Python, Go, Rust, Java, C/C++, PHP, Ruby, C#, Swift + npm/PyPI/Cargo/go.mod/Maven/Composer/Gemfile.lock | **0/14 (0.0%)** | 1/14 (7.1%) | **14/14 (100.0%)** | Every factor carries positive LOO marginal value (`-path`: 1, `-line_bounds`: 1, `-ast_symbol`: 3, `-snippet_overlap`: 1, `-fabricated_calls`: 2, `-dependency`: 5) |
 | Real published `honojs/hono` Security Advisories (`GHSA-fp85-3h2p-83r3`, `GHSA-mw99-gmf7-9h45`, `GHSA-4g8q-x826-x59j`) | Live `honojs/hono` checkout | **0 false contradictions** | — | N/A | Accurately verifies `validator`, `streamSSE`, `stream`, `stream.onAbort` with 0 English-prose symbol noise |
 | Real large repository indexing (`antgroup/YASA-Engine`) | 1,225 files · 6,071 AST symbols · 1,064 deps | 0 false rejects | — | Verified | Full cold AST + lockfile index completes in ~7.1s locally |
 
 ## Contributing (Plug-and-Play Architecture)
 
-VulnGate is structured into clean plugin slots (`src/languages/`, `src/lockfiles/`, `benchmark/`) so contributors can add a new language adapter (`kotlin.ts`, `swift.ts`), lockfile adapter (`nuget.ts`), or anonymized benchmark report in under 30 minutes. See [CONTRIBUTING.md](CONTRIBUTING.md) and our open [`good first issue`](https://github.com/liuhaolin07/vulngate/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) tasks!
+VulnGate is structured into clean plugin slots (`src/languages/`, `src/lockfiles/`, `benchmark/`) so contributors can add a new language adapter (`kotlin.ts`), lockfile adapter (`nuget.ts`), or anonymized benchmark report in under 30 minutes. See [CONTRIBUTING.md](CONTRIBUTING.md) and our open [`good first issue`](https://github.com/liuhaolin07/vulngate/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) tasks!
 
 ---
 
@@ -140,13 +140,13 @@ VulnGate is structured into clean plugin slots (`src/languages/`, `src/lockfiles
 
 核心 6 维事实核验：
 1. **文件路径与 Git 历史核验**（含最近似路径与历史已删文件提示）
-2. **9 语言 AST 符号核验**（JS/TS 官方 TypeScript Compiler API + Python + Go + Rust + Java + C/C++ + PHP + Ruby + C#）
+2. **10 语言 AST 符号核验**（JS/TS 官方 TypeScript Compiler API + Python + Go + Rust + Java + C/C++ + PHP + Ruby + C# + Swift）
 3. **语义加权代码片段与捏造调用核验**（拦截“借用真实函数签名、编造 `strcpy()`/`system()` 等不存在调用”的 AI 幻觉）
 4. **锁文件依赖版本核验**（npm / pnpm / Python `requirements.txt` / `pyproject.toml` / `uv.lock` / `poetry.lock` / Cargo / `go.mod` / Maven `pom.xml` / Gradle / Composer `composer.json` & `composer.lock` / Ruby **`Gemfile.lock`**）
 5. **`SECURITY.md` 排除范围与测试夹具路径核验**
 6. **非测试源码引用可达性提示**
 
-安装使用：可直接 `npx vulngate verify --repo . --report report.md`、**单次索引批量分诊** `vulngate batch --repo . --reports-dir ./issues`，或以零依赖 stdio **MCP Server**（`npx -y vulngate mcp --allow-root /path/to/workspaces`）接入 Claude Desktop / Cursor / Windsurf；GitHub Action（`liuhaolin07/vulngate@v0.4.1`）已支持幂等更新同一条核验评论（不刷屏）。欢迎通过 PR 扩展 NuGet / Kotlin / Swift / `README_ZH.md` / 基准集，详见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [`good first issue`](https://github.com/liuhaolin07/vulngate/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)。
+安装使用：可直接 `npx vulngate verify --repo . --report report.md`、**单次索引批量分诊** `vulngate batch --repo . --reports-dir ./issues`，或以零依赖 stdio **MCP Server**（`npx -y vulngate mcp --allow-root /path/to/workspaces`）接入 Claude Desktop / Cursor / Windsurf；GitHub Action（`liuhaolin07/vulngate@v0.4.1`）已支持幂等更新同一条核验评论（不刷屏）。欢迎通过 PR 扩展 NuGet / Kotlin / `README_ZH.md` / 基准集，详见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [`good first issue`](https://github.com/liuhaolin07/vulngate/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)。
 
 ## License
 
