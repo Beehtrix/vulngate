@@ -237,4 +237,103 @@ describe("SwiftAdapter", () => {
       "function:after",
     ]);
   });
+
+  it("disambiguates class methods with dynamic and nonisolated modifiers", () => {
+    const code = [
+      "class Service {",
+      "    class dynamic func check() {}",
+      "    class nonisolated func verify() {}",
+      "}",
+      "func after() {}",
+      "",
+    ].join("\n");
+    const syms = adapter.extractSymbols(code, "Sources/Service.swift");
+    const qualified = syms.map((s) => `${s.kind}:${s.qualifiedName}`);
+    expect(qualified).toContain("class:Service");
+    expect(qualified).toContain("method:Service.check");
+    expect(qualified).toContain("method:Service.verify");
+    expect(qualified).not.toContain("class:dynamic");
+    expect(qualified).not.toContain("class:nonisolated");
+    expect(qualified).toContain("function:after");
+  });
+
+  it("recognizes backticked type and extension names", () => {
+    const code = [
+      "struct `default` {",
+      "    func check() {}",
+      "}",
+      "extension Outer.`default` {",
+      "    func run() {}",
+      "}",
+      "func after() {}",
+      "",
+    ].join("\n");
+    const syms = adapter.extractSymbols(code, "Sources/KeywordTypes.swift");
+    const qualified = syms.map((s) => `${s.kind}:${s.qualifiedName}`);
+    expect(qualified).toContain("class:default");
+    expect(qualified).toContain("method:default.check");
+    expect(qualified).toContain("method:Outer.default.run");
+    expect(qualified).toContain("function:after");
+  });
+
+  it("accepts borrowing and consuming method modifiers", () => {
+    const code = [
+      "struct Parser {",
+      "    borrowing func check() {}",
+      "    consuming func run() {}",
+      "}",
+      "func after() {}",
+      "",
+    ].join("\n");
+    const syms = adapter.extractSymbols(code, "Sources/Ownership.swift");
+    const qualified = syms.map((s) => `${s.kind}:${s.qualifiedName}`);
+    expect(qualified).toEqual([
+      "class:Parser",
+      "method:Parser.check",
+      "method:Parser.run",
+      "function:after",
+    ]);
+  });
+
+  it("skips regex comments before tracking character classes", () => {
+    const code = [
+      "let pattern = #/abc(?# [note )/#",
+      "func real() {}",
+      "",
+    ].join("\n");
+    const syms = adapter.extractSymbols(code, "Sources/RegexComment.swift");
+    expect(syms.map((s) => `${s.kind}:${s.qualifiedName}`)).toEqual(["function:real"]);
+  });
+
+  it("persists interpolation state across multiline strings", () => {
+    const code = [
+      "func real() {}",
+      "let text = \"\"\"",
+      "  value \\(",
+      "    \"\"\"",
+      "    func fabricated() {}",
+      "    \"\"\"",
+      "  )",
+      "\"\"\"",
+      "func after() {}",
+      "",
+    ].join("\n");
+    const syms = adapter.extractSymbols(code, "Sources/MultilineInterpolation.swift");
+    expect(syms.map((s) => `${s.kind}:${s.qualifiedName}`)).toEqual(["function:real", "function:after"]);
+  });
+
+  it("tracks nested block comments inside interpolations", () => {
+    const code = [
+      "func real() {}",
+      "let log = \"\\( /* outer /* inner */ ) */ \"/*\" )\"",
+      "funcafter_fake_marker()",
+      "func after() {}",
+      "",
+    ].join("\n");
+    const syms = adapter.extractSymbols(code, "Sources/NestedComment.swift");
+    const qualified = syms.map((s) => `${s.kind}:${s.qualifiedName}`);
+    expect(qualified).toContain("function:real");
+    expect(qualified).toContain("function:after");
+    expect(qualified).not.toContain("function:funcafter_fake_marker");
+  });
 });
